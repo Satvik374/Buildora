@@ -20,6 +20,39 @@ function assertInside(rootPath, targetPath) {
   throw new Error('Path escapes the project directory');
 }
 
+// Lexical checks alone do not confine anything once a symlink exists inside
+// the project (a cloned/generated project can contain one, and the AI's
+// terminal can create one): projects/demo/link -> /home/user/.ssh would make
+// every file API read and write outside the project. Resolve the deepest
+// existing ancestor with realpath and require the result to stay inside the
+// real project root. The not-yet-existing tail cannot contain symlinks, so
+// appending it to the verified ancestor is safe.
+function realpathIfExists(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function assertRealInside(rootPath, targetPath) {
+  const realRoot = realpathIfExists(rootPath) || path.resolve(rootPath);
+  let ancestor = path.resolve(targetPath);
+  const tail = [];
+
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) break;
+    tail.unshift(path.basename(ancestor));
+    ancestor = parent;
+  }
+
+  const realAncestor = realpathIfExists(ancestor) || ancestor;
+  const realTarget = tail.length ? path.join(realAncestor, ...tail) : realAncestor;
+  assertInside(realRoot, realTarget);
+  return realTarget;
+}
+
 export function getProjectPath(projectName = 'default') {
   const normalizedName = String(projectName || 'default').trim();
 
@@ -27,7 +60,13 @@ export function getProjectPath(projectName = 'default') {
     throw new Error('Invalid project name');
   }
 
-  return assertInside(PROJECTS_DIR, path.join(PROJECTS_DIR, normalizedName));
+  const projectDir = assertInside(PROJECTS_DIR, path.join(PROJECTS_DIR, normalizedName));
+  // A project directory that is itself a symlink must still land inside
+  // the projects root.
+  if (fs.existsSync(projectDir)) {
+    assertRealInside(PROJECTS_DIR, projectDir);
+  }
+  return projectDir;
 }
 
 export function resolveProjectPath(projectName, relativePath = '.') {
@@ -35,7 +74,9 @@ export function resolveProjectPath(projectName, relativePath = '.') {
   const cleanRelativePath = String(relativePath || '.').replace(/^[/\\]+/, '');
   const fullPath = path.resolve(projectDir, cleanRelativePath);
 
-  return assertInside(projectDir, fullPath);
+  assertInside(projectDir, fullPath);
+  assertRealInside(projectDir, fullPath);
+  return fullPath;
 }
 
 export function ensureDir(dirPath) {
@@ -47,14 +88,24 @@ export function ensureDir(dirPath) {
 export function listFiles(dirPath, relativeTo = dirPath) {
   const results = [];
   if (!fs.existsSync(dirPath)) return results;
-  
+
   const items = fs.readdirSync(dirPath);
   for (const item of items) {
     if (item === 'node_modules' || item === '.git') continue;
     const fullPath = path.join(dirPath, item);
     const relPath = path.relative(relativeTo, fullPath).replace(/\\/g, '/');
-    const stat = fs.statSync(fullPath);
-    if (stat.isDirectory()) {
+    const stat = fs.lstatSync(fullPath);
+    if (stat.isSymbolicLink()) {
+      // Never descend into or expose symlinks that leave the project tree;
+      // an in-project link is listed as a plain file entry.
+      try {
+        assertRealInside(relativeTo, fullPath);
+      } catch {
+        continue;
+      }
+      const targetStat = fs.statSync(fullPath);
+      results.push({ name: item, path: relPath, type: 'file', size: targetStat.size });
+    } else if (stat.isDirectory()) {
       results.push({ name: item, path: relPath, type: 'directory' });
       results.push(...listFiles(fullPath, relativeTo));
     } else {
@@ -77,7 +128,8 @@ export function writeFile(filePath, content) {
 
 export function deleteFile(filePath) {
   if (fs.existsSync(filePath)) {
-    const stat = fs.statSync(filePath);
+    // lstat: deleting a symlink removes the link, never its target tree.
+    const stat = fs.lstatSync(filePath);
     if (stat.isDirectory()) {
       fs.rmSync(filePath, { recursive: true });
     } else {

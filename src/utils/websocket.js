@@ -1,4 +1,4 @@
-import { WS_URL } from './constants';
+import { WS_URL, getAccessToken } from './constants';
 
 class WebSocketManager {
   constructor() {
@@ -16,7 +16,8 @@ class WebSocketManager {
     this.isConnecting = true;
 
     try {
-      this.ws = new WebSocket(WS_URL);
+      const token = getAccessToken();
+      this.ws = new WebSocket(token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL);
 
       this.ws.onopen = () => {
         this.isConnecting = false;

@@ -1,4 +1,9 @@
-import { SERVER_URL } from './constants';
+import { SERVER_URL, accessHeaders } from './constants';
+
+// Adds the access token header when the backend requires one.
+function apiFetch(url, options = {}) {
+  return fetch(url, { ...options, headers: accessHeaders(options.headers || {}) });
+}
 
 function encodePath(path) {
   return String(path)
@@ -16,17 +21,17 @@ async function readJson(res) {
 }
 
 export async function fetchFiles(projectName) {
-  const res = await fetch(`${SERVER_URL}/api/files/${encodeURIComponent(projectName)}`);
+  const res = await apiFetch(`${SERVER_URL}/api/files/${encodeURIComponent(projectName)}`);
   return readJson(res);
 }
 
 export async function fetchFileContent(projectName, filePath) {
-  const res = await fetch(`${SERVER_URL}/api/file/${encodeURIComponent(projectName)}/${encodePath(filePath)}`);
+  const res = await apiFetch(`${SERVER_URL}/api/file/${encodeURIComponent(projectName)}/${encodePath(filePath)}`);
   return readJson(res);
 }
 
 export async function saveFile(projectName, filePath, content) {
-  const res = await fetch(`${SERVER_URL}/api/file/${encodeURIComponent(projectName)}/${encodePath(filePath)}`, {
+  const res = await apiFetch(`${SERVER_URL}/api/file/${encodeURIComponent(projectName)}/${encodePath(filePath)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content })
@@ -35,12 +40,12 @@ export async function saveFile(projectName, filePath, content) {
 }
 
 export async function getSettings() {
-  const res = await fetch(`${SERVER_URL}/api/settings`);
+  const res = await apiFetch(`${SERVER_URL}/api/settings`);
   return readJson(res);
 }
 
 export async function saveSettings(settings) {
-  const res = await fetch(`${SERVER_URL}/api/settings`, {
+  const res = await apiFetch(`${SERVER_URL}/api/settings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
@@ -49,7 +54,7 @@ export async function saveSettings(settings) {
 }
 
 export async function testConnection(settings) {
-  const res = await fetch(`${SERVER_URL}/api/test-connection`, {
+  const res = await apiFetch(`${SERVER_URL}/api/test-connection`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings)
@@ -58,7 +63,7 @@ export async function testConnection(settings) {
 }
 
 export async function generateProjectName(prompt) {
-  const res = await fetch(`${SERVER_URL}/api/generate-project-name`, {
+  const res = await apiFetch(`${SERVER_URL}/api/generate-project-name`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt })
@@ -67,17 +72,17 @@ export async function generateProjectName(prompt) {
 }
 
 export async function fetchProjects() {
-  const res = await fetch(`${SERVER_URL}/api/projects`);
+  const res = await apiFetch(`${SERVER_URL}/api/projects`);
   return readJson(res);
 }
 
 export async function fetchProject(projectName) {
-  const res = await fetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}`);
+  const res = await apiFetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}`);
   return readJson(res);
 }
 
 export async function saveProject(projectName, project) {
-  const res = await fetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}/save`, {
+  const res = await apiFetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}/save`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(project)
@@ -86,7 +91,7 @@ export async function saveProject(projectName, project) {
 }
 
 export async function compactProjectContext(projectName, sessionId) {
-  const res = await fetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}/compact-context`, {
+  const res = await apiFetch(`${SERVER_URL}/api/projects/${encodeURIComponent(projectName)}/compact-context`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId })
@@ -96,12 +101,12 @@ export async function compactProjectContext(projectName, sessionId) {
 
 export async function fetchSkills(query = '') {
   const params = query ? `?q=${encodeURIComponent(query)}` : '';
-  const res = await fetch(`${SERVER_URL}/api/skills${params}`);
+  const res = await apiFetch(`${SERVER_URL}/api/skills${params}`);
   return readJson(res);
 }
 
 export async function recommendSkills(prompt, limit = 6) {
-  const res = await fetch(`${SERVER_URL}/api/skills/recommend`, {
+  const res = await apiFetch(`${SERVER_URL}/api/skills/recommend`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt, limit })
@@ -110,7 +115,7 @@ export async function recommendSkills(prompt, limit = 6) {
 }
 
 export async function uploadAsset(projectName, asset) {
-  const res = await fetch(`${SERVER_URL}/api/assets/${encodeURIComponent(projectName)}/upload`, {
+  const res = await apiFetch(`${SERVER_URL}/api/assets/${encodeURIComponent(projectName)}/upload`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(asset)
@@ -119,7 +124,7 @@ export async function uploadAsset(projectName, asset) {
 }
 
 export async function removeAssetBackground(projectName, asset) {
-  const res = await fetch(`${SERVER_URL}/api/assets/${encodeURIComponent(projectName)}/remove-background`, {
+  const res = await apiFetch(`${SERVER_URL}/api/assets/${encodeURIComponent(projectName)}/remove-background`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(asset)

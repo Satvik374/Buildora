@@ -6,6 +6,42 @@ import { spawn } from 'child_process';
 const isWindows = os.platform() === 'win32';
 let ptyModule = null;
 
+// Terminal commands include AI-tool executions driven by model output, so
+// they must not inherit the server's secrets: previously the full
+// process.env (AI_API_KEY, BUILDORA_ACCESS_TOKEN, anything else in .env)
+// was one `env` command away from the model context. Pass a minimal
+// allowlist of variables shells and build tools actually need; operators
+// can add names via BUILDORA_TERMINAL_ENV_PASSTHROUGH (comma-separated),
+// but the server's own secrets are always stripped.
+const TERMINAL_ENV_ALLOWLIST = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'COLORTERM',
+  'LANG', 'LANGUAGE', 'TMPDIR', 'TEMP', 'TMP', 'NODE_ENV',
+  'SystemRoot', 'ComSpec', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA',
+  'USERPROFILE', 'OS', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS'
+];
+const TERMINAL_ENV_RESERVED = new Set(['AI_API_KEY', 'BUILDORA_ACCESS_TOKEN']);
+
+export function buildTerminalEnv(sourceEnv = process.env) {
+  const env = {};
+  const passthrough = String(sourceEnv.BUILDORA_TERMINAL_ENV_PASSTHROUGH || '')
+    .split(',')
+    .map(name => name.trim())
+    .filter(Boolean);
+  const allowed = new Set([...TERMINAL_ENV_ALLOWLIST, ...passthrough]);
+
+  for (const name of allowed) {
+    if (TERMINAL_ENV_RESERVED.has(name)) continue;
+    if (sourceEnv[name] !== undefined) env[name] = sourceEnv[name];
+  }
+  for (const name of Object.keys(sourceEnv)) {
+    if (name.startsWith('LC_') && !TERMINAL_ENV_RESERVED.has(name)) {
+      env[name] = sourceEnv[name];
+    }
+  }
+  env.TERM = 'xterm-256color';
+  return env;
+}
+
 try {
   const mod = await import('node-pty');
   ptyModule = mod.default || mod;
@@ -34,7 +70,7 @@ export function createTerminalManager(wsBroadcast) {
           cols: 120,
           rows: 30,
           cwd,
-          env: { ...process.env, TERM: 'xterm-256color' }
+          env: buildTerminalEnv()
         });
 
         const terminal = {
@@ -121,7 +157,7 @@ export function createTerminalManager(wsBroadcast) {
         const proc = spawn(command, [], {
           cwd: this.cwd,
           shell: true,
-          env: { ...process.env }
+          env: buildTerminalEnv()
         });
 
         let output = '';

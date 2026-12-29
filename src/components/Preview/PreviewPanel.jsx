@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { RefreshCw, ExternalLink, Smartphone, Monitor, Tablet, Loader2 } from 'lucide-react';
 import wsManager from '../../utils/websocket';
+import { accessHeaders } from '../../utils/constants';
 import './Preview.css';
 
 export default function PreviewPanel({ projectName }) {
@@ -20,7 +21,7 @@ export default function PreviewPanel({ projectName }) {
   useEffect(() => {
     const checkServer = async () => {
       try {
-        const res = await fetch('/preview', { cache: 'no-store' });
+        const res = await fetch('/preview', { cache: 'no-store', headers: accessHeaders() });
         if (res.ok) {
           setPreviewUrl(PREVIEW_TARGET);
           setIsLoading(false);

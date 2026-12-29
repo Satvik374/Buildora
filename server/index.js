@@ -12,17 +12,57 @@ import { getAllSkills, recommendSkills } from './skillMarketplace.js';
 import { getCodingBoostSettings, normalizeBoostLevel } from './modelImprovement.js';
 import { removeImageBackground, saveGeneratedAsset } from './assetManager.js';
 import { getOrCreateProjectSession, getProjectMeta, listProjects, upsertProject } from './projectStore.js';
+import { assertBindAllowed, evaluateAccess, isAllowedCorsOrigin } from './accessControl.js';
 
 dotenv.config();
+
+// The terminal/file/settings surface is a shell; see accessControl.js.
+// Loopback-only by default, token-gated when exposed, open only on opt-in.
+const HOST = process.env.HOST || '127.0.0.1';
+const ACCESS_TOKEN = process.env.BUILDORA_ACCESS_TOKEN || '';
+const ALLOW_REMOTE_ACCESS = process.env.ALLOW_REMOTE_ACCESS === 'true';
+assertBindAllowed(HOST, { token: ACCESS_TOKEN, allowRemote: ALLOW_REMOTE_ACCESS });
 
 const app = express();
 const server = http.createServer(app);
 
-app.use(cors());
+app.use(cors({ origin: (origin, cb) => cb(null, isAllowedCorsOrigin(origin)) }));
 app.use(express.json({ limit: '50mb' }));
 
-// WebSocket server
-const wss = new WebSocketServer({ server, path: '/ws' });
+function requireAccess(req, res, next) {
+  const verdict = evaluateAccess({
+    remoteAddress: req.socket?.remoteAddress,
+    headers: req.headers,
+    url: req.originalUrl || req.url,
+    token: ACCESS_TOKEN,
+    allowRemote: ALLOW_REMOTE_ACCESS
+  });
+  if (!verdict.allowed) {
+    return res.status(verdict.status || 403).json({ error: `Access denied: ${verdict.reason}` });
+  }
+  next();
+}
+app.use('/api', requireAccess);
+app.use('/preview', requireAccess);
+
+// WebSocket server (terminal + chat): same access decision at upgrade time,
+// before any shell is spawned. Browsers cannot set WS headers, so the token
+// may arrive as ?token= (see src/utils/websocket.js).
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  verifyClient: ({ req }, cb) => {
+    const verdict = evaluateAccess({
+      remoteAddress: req.socket?.remoteAddress,
+      headers: req.headers,
+      url: req.url,
+      token: ACCESS_TOKEN,
+      allowRemote: ALLOW_REMOTE_ACCESS
+    });
+    if (verdict.allowed) return cb(true);
+    cb(false, verdict.status || 403, `Access denied: ${verdict.reason}`);
+  }
+});
 
 function broadcast(data) {
   const msg = JSON.stringify(data);
@@ -55,6 +95,13 @@ function saveEnvSettings() {
     `AI_CODING_BOOST=${formatEnvValue(process.env.AI_CODING_BOOST !== 'false' ? 'true' : 'false')}`,
     `AI_CODING_BOOST_LEVEL=${formatEnvValue(normalizeBoostLevel(process.env.AI_CODING_BOOST_LEVEL))}`,
     `PORT=${formatEnvValue(process.env.PORT || 3001)}`,
+    // Preserve access-control settings; dropping them here would silently
+    // re-open the terminal/file surface on the next start.
+    ...(process.env.HOST ? [`HOST=${formatEnvValue(process.env.HOST)}`] : []),
+    ...(process.env.BUILDORA_ACCESS_TOKEN
+      ? [`BUILDORA_ACCESS_TOKEN=${formatEnvValue(process.env.BUILDORA_ACCESS_TOKEN)}`] : []),
+    ...(process.env.ALLOW_REMOTE_ACCESS
+      ? [`ALLOW_REMOTE_ACCESS=${formatEnvValue(process.env.ALLOW_REMOTE_ACCESS)}`] : []),
     ''
   ].join('\n');
 
@@ -473,7 +520,15 @@ wss.on('connection', (ws) => {
 });
 
 const PORT = process.env.PORT || 3001;
-server.listen(PORT, () => {
-  console.log(`\\n  🚀 Buildora Server running on http://localhost:${PORT}`);
-  console.log(`  📡 WebSocket: ws://localhost:${PORT}/ws\\n`);
+server.listen(PORT, HOST, () => {
+  console.log(`\\n  🚀 Buildora Server running on http://${HOST}:${PORT}`);
+  console.log(`  📡 WebSocket: ws://${HOST}:${PORT}/ws`);
+  if (ALLOW_REMOTE_ACCESS) {
+    console.log('  ⚠️  ALLOW_REMOTE_ACCESS=true: anyone who can reach this port gets a shell.');
+  } else if (ACCESS_TOKEN) {
+    console.log('  🔒 Access token required for /api, /preview and /ws.');
+  } else {
+    console.log('  🔒 Loopback only. Set HOST + BUILDORA_ACCESS_TOKEN for remote access.');
+  }
+  console.log('');
 });
