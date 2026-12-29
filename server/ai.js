@@ -5,6 +5,7 @@ import { formatSkillsForPrompt, getAllSkills } from './skillMarketplace.js';
 import { formatCodingBoostPrompt, getCodingBoostSettings } from './modelImprovement.js';
 import { removeImageBackground, sanitizeAssetName } from './assetManager.js';
 import { loadConversationHistory, saveConversationHistory, upsertProject } from './projectStore.js';
+import { fetchAi } from './urlGuard.js';
 
 function normalizeBaseUrl(value) {
   return String(value || '').trim().replace(/\/+$/, '');
@@ -84,7 +85,7 @@ async function summarizeConversation(history, projectName) {
   }
 
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    const response = await fetchAi(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -517,7 +518,7 @@ export function createAIHandler(wsBroadcast, terminalManager) {
         // Always rebuild messages from history
         const messages = [systemMessage, ...history];
 
-        const response = await fetch(`${baseUrl}/chat/completions`, {
+        const response = await fetchAi(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

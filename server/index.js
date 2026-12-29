@@ -13,6 +13,7 @@ import { getCodingBoostSettings, normalizeBoostLevel } from './modelImprovement.
 import { removeImageBackground, saveGeneratedAsset } from './assetManager.js';
 import { getOrCreateProjectSession, getProjectMeta, listProjects, upsertProject } from './projectStore.js';
 import { assertBindAllowed, evaluateAccess, isAllowedCorsOrigin } from './accessControl.js';
+import { fetchAi, parseAiBaseUrl } from './urlGuard.js';
 
 dotenv.config();
 
@@ -182,6 +183,14 @@ app.post('/api/skills/recommend', (req, res) => {
 app.post('/api/settings', (req, res) => {
   const { baseUrl, apiKey, modelId, codingBoost, codingBoostLevel } = req.body || {};
 
+  if (typeof baseUrl === 'string' && baseUrl.trim()) {
+    try {
+      parseAiBaseUrl(baseUrl);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
   process.env.AI_BASE_URL = baseUrl !== undefined ? normalizeBaseUrl(baseUrl) : (process.env.AI_BASE_URL || '');
   process.env.AI_MODEL_ID = modelId !== undefined ? cleanSetting(modelId) : (process.env.AI_MODEL_ID || '');
   process.env.AI_CODING_BOOST = codingBoost !== undefined
@@ -224,7 +233,7 @@ app.post('/api/test-connection', async (req, res) => {
   }
 
   try {
-    const response = await fetch(`${url}/chat/completions`, {
+    const response = await fetchAi(`${url}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -274,7 +283,7 @@ app.post('/api/generate-project-name', async (req, res) => {
   }
 
   try {
-    const response = await fetch(`${url}/chat/completions`, {
+    const response = await fetchAi(`${url}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -496,6 +505,7 @@ wss.on('connection', (ws) => {
           break;
 
         case 'update_settings':
+          if (typeof msg.baseUrl === 'string' && msg.baseUrl.trim()) parseAiBaseUrl(msg.baseUrl);
           process.env.AI_BASE_URL = msg.baseUrl !== undefined ? normalizeBaseUrl(msg.baseUrl) : process.env.AI_BASE_URL;
           process.env.AI_API_KEY = msg.apiKey ? cleanSetting(msg.apiKey) : process.env.AI_API_KEY;
           process.env.AI_MODEL_ID = msg.modelId !== undefined ? cleanSetting(msg.modelId) : process.env.AI_MODEL_ID;

@@ -44,6 +44,13 @@ environment allowlist — never `AI_API_KEY` or `BUILDORA_ACCESS_TOKEN`. Add
 extra variable names with `BUILDORA_TERMINAL_ENV_PASSTHROUGH=NAME1,NAME2` if
 a build tool needs them; the server's own secrets are always stripped.
 
+AI provider base URLs are SSRF-guarded (`server/urlGuard.js`): the stored API
+key is only sent to loopback model servers (http allowed, e.g. Ollama) or to
+remote https endpoints whose host resolves entirely to public addresses.
+Private/reserved/metadata addresses, remote http, embedded credentials, and
+redirects into private space are refused. For a deliberate LAN model server,
+set `BUILDORA_ALLOW_PRIVATE_AI_URL=true`.
+
 ---
 
 # React + Vite
