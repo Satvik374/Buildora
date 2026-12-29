@@ -1,20 +1,76 @@
 # Buildora
 
-Browser-based coding workspace: Monaco editor, integrated terminal, AI chat
-and live preview, served by a Node backend (`server/`) with a React frontend
-(`src/`).
+**An AI-powered coding workspace in your browser.** Buildora pairs a Monaco
+editor, a real integrated terminal, and a live preview with an AI chat panel
+that can read, write, and run code in your project — served by a Node/Express
+backend (`server/`) with a React + Vite frontend (`src/`).
 
-## Run
+## Features
+
+- 🧠 **AI chat with tools** — describe what you want; the assistant edits
+  files, runs commands, and iterates with you. Bring any OpenAI-compatible
+  provider (base URL + API key + model ID), including local servers like
+  Ollama.
+- 📝 **Monaco editor** — the same editor core as VS Code, with syntax
+  highlighting and multi-file project browsing.
+- 💻 **Integrated terminal** — a real shell over WebSocket (xterm.js +
+  node-pty), right next to your code.
+- 👀 **Live preview** — see your web app update as it changes.
+- 📁 **Project management** — create and switch between projects stored
+  under `projects/`.
+- 🧩 **Skill marketplace** — reusable skill packs the AI can draw on while
+  building.
+- 🔒 **Local-first security** — the backend is loopback-only by default
+  (see [Security model](#security-model)); your shell and files are not
+  exposed to your network or to drive-by websites.
+
+## Quick start
+
+Requirements: Node.js 20+ and npm.
 
 ```bash
 npm install
-npm run server   # backend on http://127.0.0.1:3001
-npm run dev      # frontend on http://localhost:5174 (proxies /api, /preview, /ws)
+cp .env.example .env   # set AI_BASE_URL, AI_API_KEY, AI_MODEL_ID
+npm run server         # backend on http://127.0.0.1:3001
+npm run dev            # frontend on http://localhost:5174 (proxies /api, /preview, /ws)
 ```
 
-Copy `.env.example` to `.env` and set your AI provider, or use the in-app
-settings. `npm test` runs the server tests; `npm run build` builds the
-frontend into `dist/`, which the backend then serves directly.
+Then open <http://localhost:5174>. You can also configure the AI provider
+later from the in-app settings instead of `.env`.
+
+For a production-style run, build the frontend and let the backend serve it:
+
+```bash
+npm run build          # builds into dist/
+npm start              # backend serves the app on http://127.0.0.1:3001
+```
+
+### Scripts
+
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Vite dev server for the frontend (port 5174) |
+| `npm run server` / `npm start` | Express backend (port 3001, `PORT` to override) |
+| `npm run build` | Build the frontend into `dist/` |
+| `npm run preview` | Preview the built frontend with Vite |
+| `npm test` | Run the server test suite (Node's built-in test runner) |
+| `npm run lint` | ESLint over the repo |
+
+## Configuration
+
+All configuration is via `.env` (see `.env.example`) or the in-app settings.
+
+| Variable | Purpose |
+| --- | --- |
+| `AI_BASE_URL` | OpenAI-compatible API base URL (remote must be `https://`; loopback http allowed for Ollama etc.) |
+| `AI_API_KEY` | API key for your AI provider |
+| `AI_MODEL_ID` | Model to use |
+| `PORT` | Backend port (default `3001`) |
+| `HOST` | Bind address (default `127.0.0.1`; see security notes before changing) |
+| `BUILDORA_ACCESS_TOKEN` | Required token for non-loopback access |
+| `ALLOW_REMOTE_ACCESS` | `true` restores fully open remote access — trusted networks only |
+| `BUILDORA_ALLOW_PRIVATE_AI_URL` | `true` allows a deliberate LAN/private AI endpoint |
+| `BUILDORA_TERMINAL_ENV_PASSTHROUGH` | Extra env var names terminal commands may inherit (comma-separated) |
 
 ## Security model
 
@@ -28,7 +84,7 @@ To use Buildora from another device on your network, set both:
 
 ```bash
 HOST=0.0.0.0
-BUILDORA_ACCESS_TOKEN=<long random string>
+BUILDORA_ACCESS_TOKEN=<a long random token>
 ```
 
 then open the app once with `?token=<token>`; the tab keeps it in
@@ -51,21 +107,27 @@ Private/reserved/metadata addresses, remote http, embedded credentials, and
 redirects into private space are refused. For a deliberate LAN model server,
 set `BUILDORA_ALLOW_PRIVATE_AI_URL=true`.
 
----
+## Project structure
 
-# React + Vite
+```
+Buildora/
+├── server/            # Express backend
+│   ├── index.js       # API routes, WebSocket terminal/preview wiring
+│   ├── ai.js          # AI provider chat + tool execution
+│   ├── urlGuard.js    # SSRF guard for AI base URLs
+│   ├── accessControl.js  # loopback/token access rules
+│   ├── fileManager.js # project file APIs (sandbox-confined)
+│   ├── terminal.js    # node-pty shell sessions
+│   └── …              # projects, skills, assets, system prompt
+├── src/               # React frontend
+│   ├── components/    # Chat, Editor, Preview, Projects, Settings, Skills, Terminal
+│   └── pages/         # Landing page + workspace
+├── test/              # server tests (npm test)
+├── projects/          # your Buildora projects live here
+└── .env.example       # documented configuration template
+```
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Tech stack
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+React 19 · Vite · Monaco Editor · xterm.js · Express 5 · WebSockets (`ws`,
+`node-pty`) · Node.js
