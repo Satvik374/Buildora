@@ -14,6 +14,16 @@ import crypto from 'crypto';
 //     must present the token (X-Buildora-Token header, Authorization:
 //     Bearer, or ?token= for the browser WebSocket). This is the mode
 //     for binding beyond loopback (HOST=0.0.0.0).
+//   - Browser Origin, when present, must be the Buildora UI itself: either
+//     same-origin with the Host header (production UI served by this
+//     server, any bind host) or a loopback origin on a UI port (the Vite
+//     dev server, 5174 by default; BUILDORA_UI_PORTS adds more). Any other
+//     loopback origin is refused even though the peer is local: the
+//     generated project's preview dev server (5173) and every other local
+//     web app run untrusted code in the browser, and "loopback origin"
+//     alone would let that code call the file/terminal APIs and open the
+//     shell WebSocket. Requests with no Origin (curl, local tools) are
+//     unaffected; they already run as the local user.
 //   - ALLOW_REMOTE_ACCESS=true: explicit opt-in to the old open behavior.
 //     Anyone who can reach the port gets a shell. Only for trusted LANs.
 //
@@ -55,9 +65,50 @@ export function isLoopbackOrigin(origin) {
   }
 }
 
-// CORS: only the local Vite dev server / local pages may read responses.
-export function isAllowedCorsOrigin(origin) {
-  return !origin || isLoopbackOrigin(origin);
+// Ports the Buildora UI itself may be served from in a browser: this
+// server's port (production) and the Vite dev server port (5174, see
+// vite.config.js). BUILDORA_UI_PORTS="5180,8080" adds more, e.g. when the
+// dev server port is changed. The generated project's preview port (5173)
+// is deliberately NOT in this set.
+export const DEFAULT_UI_PORTS = [5174];
+
+export function parseUiPorts(value) {
+  return String(value || '')
+    .split(',')
+    .map(part => Number(part.trim()))
+    .filter(port => Number.isInteger(port) && port > 0 && port <= 65535);
+}
+
+function originPort(url) {
+  if (url.port) return Number(url.port);
+  return url.protocol === 'https:' ? 443 : 80;
+}
+
+// Is this browser Origin the Buildora UI? Same-origin with the Host header
+// counts (production UI, including token mode on a LAN host); otherwise the
+// origin must be loopback AND on a UI port (dev UI, or an explicitly
+// configured extra port). Any other origin — cross-site, the preview dev
+// server, another local app — is not the UI.
+export function isUiOrigin(origin, { host = '', serverPort = null, uiPorts = [] } = {}) {
+  if (!origin) return false;
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (host && url.host.toLowerCase() === String(host).trim().toLowerCase()) return true;
+  if (!isLoopbackHostname(url.hostname)) return false;
+  const allowed = new Set([...DEFAULT_UI_PORTS, ...uiPorts.map(Number)]);
+  if (serverPort) allowed.add(Number(serverPort));
+  return allowed.has(originPort(url));
+}
+
+// CORS: only the Buildora UI may read responses. Other loopback origins
+// (preview dev server, other local apps) get no CORS grant, matching the
+// Origin check in evaluateAccess.
+export function isAllowedCorsOrigin(origin, opts = {}) {
+  return !origin || isUiOrigin(origin, opts);
 }
 
 function timingSafeEqual(a, b) {
@@ -81,8 +132,16 @@ export function presentedToken(headers = {}, url = '') {
 
 // Decide whether an /api, /preview or /ws request may proceed.
 // Returns { allowed, status, reason }.
-export function evaluateAccess({ remoteAddress, headers = {}, url = '', token = '', allowRemote = false } = {}) {
+export function evaluateAccess({ remoteAddress, headers = {}, url = '', token = '', allowRemote = false, serverPort = null, uiPorts = [] } = {}) {
   if (allowRemote) return { allowed: true, reason: 'ALLOW_REMOTE_ACCESS opt-in' };
+
+  // A browser Origin that is not the Buildora UI is refused in every mode,
+  // token included: untrusted code in the preview iframe or another local
+  // app must not reach the shell even if it somehow learns the token.
+  const origin = headers.origin;
+  if (origin && !isUiOrigin(origin, { host: headers.host, serverPort, uiPorts })) {
+    return { allowed: false, status: 403, reason: 'Origin is not the Buildora UI (preview/other local app origins cannot use the terminal/file APIs)' };
+  }
 
   if (token) {
     return timingSafeEqual(presentedToken(headers, url), token)
@@ -95,10 +154,6 @@ export function evaluateAccess({ remoteAddress, headers = {}, url = '', token = 
   }
   if (!isLoopbackHostname(hostnameFromHostHeader(headers.host))) {
     return { allowed: false, status: 403, reason: 'non-loopback Host header (possible DNS rebinding)' };
-  }
-  const origin = headers.origin;
-  if (origin && !isLoopbackOrigin(origin)) {
-    return { allowed: false, status: 403, reason: 'cross-site Origin' };
   }
   const fetchSite = String(headers['sec-fetch-site'] || '').toLowerCase();
   if (fetchSite === 'cross-site') {

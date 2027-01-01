@@ -12,7 +12,7 @@ import { getAllSkills, recommendSkills } from './skillMarketplace.js';
 import { getCodingBoostSettings, normalizeBoostLevel } from './modelImprovement.js';
 import { removeImageBackground, saveGeneratedAsset } from './assetManager.js';
 import { getOrCreateProjectSession, getProjectMeta, listProjects, upsertProject } from './projectStore.js';
-import { assertBindAllowed, evaluateAccess, isAllowedCorsOrigin } from './accessControl.js';
+import { assertBindAllowed, evaluateAccess, isAllowedCorsOrigin, parseUiPorts } from './accessControl.js';
 import { fetchAi, parseAiBaseUrl } from './urlGuard.js';
 
 dotenv.config();
@@ -22,12 +22,17 @@ dotenv.config();
 const HOST = process.env.HOST || '127.0.0.1';
 const ACCESS_TOKEN = process.env.BUILDORA_ACCESS_TOKEN || '';
 const ALLOW_REMOTE_ACCESS = process.env.ALLOW_REMOTE_ACCESS === 'true';
+const PORT = process.env.PORT || 3001;
+// Extra browser ports the UI may be served from (dev UI on 5174 and this
+// server's own port are always allowed). The preview dev server's port
+// must never be added here: generated project code runs there.
+const UI_PORTS = parseUiPorts(process.env.BUILDORA_UI_PORTS);
 assertBindAllowed(HOST, { token: ACCESS_TOKEN, allowRemote: ALLOW_REMOTE_ACCESS });
 
 const app = express();
 const server = http.createServer(app);
 
-app.use(cors({ origin: (origin, cb) => cb(null, isAllowedCorsOrigin(origin)) }));
+app.use(cors({ origin: (origin, cb) => cb(null, isAllowedCorsOrigin(origin, { serverPort: PORT, uiPorts: UI_PORTS })) }));
 app.use(express.json({ limit: '50mb' }));
 
 function requireAccess(req, res, next) {
@@ -36,7 +41,9 @@ function requireAccess(req, res, next) {
     headers: req.headers,
     url: req.originalUrl || req.url,
     token: ACCESS_TOKEN,
-    allowRemote: ALLOW_REMOTE_ACCESS
+    allowRemote: ALLOW_REMOTE_ACCESS,
+    serverPort: PORT,
+    uiPorts: UI_PORTS
   });
   if (!verdict.allowed) {
     return res.status(verdict.status || 403).json({ error: `Access denied: ${verdict.reason}` });
@@ -58,7 +65,9 @@ const wss = new WebSocketServer({
       headers: req.headers,
       url: req.url,
       token: ACCESS_TOKEN,
-      allowRemote: ALLOW_REMOTE_ACCESS
+      allowRemote: ALLOW_REMOTE_ACCESS,
+      serverPort: PORT,
+      uiPorts: UI_PORTS
     });
     if (verdict.allowed) return cb(true);
     cb(false, verdict.status || 403, `Access denied: ${verdict.reason}`);
@@ -103,6 +112,8 @@ function saveEnvSettings() {
       ? [`BUILDORA_ACCESS_TOKEN=${formatEnvValue(process.env.BUILDORA_ACCESS_TOKEN)}`] : []),
     ...(process.env.ALLOW_REMOTE_ACCESS
       ? [`ALLOW_REMOTE_ACCESS=${formatEnvValue(process.env.ALLOW_REMOTE_ACCESS)}`] : []),
+    ...(process.env.BUILDORA_UI_PORTS
+      ? [`BUILDORA_UI_PORTS=${formatEnvValue(process.env.BUILDORA_UI_PORTS)}`] : []),
     ''
   ].join('\n');
 
@@ -529,7 +540,6 @@ wss.on('connection', (ws) => {
   });
 });
 
-const PORT = process.env.PORT || 3001;
 server.listen(PORT, HOST, () => {
   console.log(`\\n  🚀 Buildora Server running on http://${HOST}:${PORT}`);
   console.log(`  📡 WebSocket: ws://${HOST}:${PORT}/ws`);

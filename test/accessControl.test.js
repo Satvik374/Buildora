@@ -9,6 +9,8 @@ import {
   evaluateAccess,
   isAllowedCorsOrigin,
   isLoopbackAddress,
+  isUiOrigin,
+  parseUiPorts,
   isLoopbackHostname
 } from '../server/accessControl.js';
 
@@ -53,6 +55,31 @@ test('CORS reflects loopback origins only', () => {
   assert.equal(isAllowedCorsOrigin(undefined), true);
   assert.equal(isAllowedCorsOrigin('http://localhost:5174'), true);
   assert.equal(isAllowedCorsOrigin('https://evil.example'), false);
+});
+
+// The generated project's preview runs untrusted code on localhost:5173.
+// "Loopback origin" alone let that code (and any other local web app) call
+// the file/terminal APIs and open the shell WebSocket; only the Buildora
+// UI's own origins may do that.
+test('preview and other local-app origins are not the UI', () => {
+  const base = { remoteAddress: '127.0.0.1', headers: { host: '127.0.0.1:3001' }, serverPort: 3001 };
+  for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:8080', 'http://localhost']) {
+    assert.equal(evaluateAccess({ ...base, headers: { ...base.headers, origin } }).allowed, false, origin);
+    assert.equal(isAllowedCorsOrigin(origin, { serverPort: 3001 }), false, origin);
+  }
+  // The UI itself: dev server, production same-origin, configured extra port.
+  for (const origin of ['http://localhost:5174', 'http://127.0.0.1:3001', 'http://localhost:3001']) {
+    assert.equal(evaluateAccess({ ...base, headers: { ...base.headers, origin } }).allowed, true, origin);
+  }
+  assert.equal(isUiOrigin('http://localhost:5180', { uiPorts: parseUiPorts('5180, junk, 70000') }), true);
+  assert.deepEqual(parseUiPorts('5180, junk, 70000, -1'), [5180]);
+  // No Origin (curl / local tools) is unchanged.
+  assert.equal(evaluateAccess(base).allowed, true);
+  // Token mode: same-origin LAN UI with token works; preview origin is
+  // refused even presenting the token.
+  const lan = { remoteAddress: '192.168.1.5', token: 's3cret', serverPort: 3001 };
+  assert.equal(evaluateAccess({ ...lan, headers: { host: '192.168.1.5:3001', origin: 'http://192.168.1.5:3001', 'x-buildora-token': 's3cret' } }).allowed, true);
+  assert.equal(evaluateAccess({ ...lan, headers: { host: '192.168.1.5:3001', origin: 'http://localhost:5173', 'x-buildora-token': 's3cret' } }).allowed, false);
 });
 
 test('bind guard refuses network exposure without token or opt-in', () => {
@@ -126,6 +153,15 @@ test('integration: default mode blocks cross-site API and WS, allows loopback', 
 
     assert.equal(await wsConnect(port, { origin: 'https://evil.example' }), false);
     assert.equal(await wsConnect(port, { origin: 'http://localhost:5174' }), true);
+
+    // Generated-project preview origin (5173): untrusted local code must
+    // not reach the API or the shell WebSocket.
+    const preview = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+      headers: { Origin: 'http://localhost:5173' }
+    });
+    assert.equal(preview.status, 403);
+    assert.equal(preview.headers.get('access-control-allow-origin'), null);
+    assert.equal(await wsConnect(port, { origin: 'http://localhost:5173' }), false);
   } finally {
     proc.kill();
   }

@@ -70,6 +70,7 @@ All configuration is via `.env` (see `.env.example`) or the in-app settings.
 | `BUILDORA_ACCESS_TOKEN` | Required token for non-loopback access |
 | `ALLOW_REMOTE_ACCESS` | `true` restores fully open remote access — trusted networks only |
 | `BUILDORA_ALLOW_PRIVATE_AI_URL` | `true` allows a deliberate LAN/private AI endpoint |
+| `BUILDORA_UI_PORTS` | Extra local ports the UI may be served from (comma-separated; never the preview port 5173) |
 | `BUILDORA_TERMINAL_ENV_PASSTHROUGH` | Extra env var names terminal commands may inherit (comma-separated) |
 
 ## Security model
@@ -92,6 +93,13 @@ sessionStorage and sends it with API and WebSocket requests. Binding beyond
 loopback without a token is refused at startup. `ALLOW_REMOTE_ACCESS=true`
 restores fully open access (anyone who can reach the port gets a shell) and
 should only be used on a trusted network.
+
+Only the Buildora UI's own browser origins may use `/api`, `/preview` and
+`/ws` (this server's port, the Vite dev UI on 5174, or ports listed in
+`BUILDORA_UI_PORTS`). Other loopback origins are refused — in particular
+the generated project's preview dev server on 5173, where untrusted
+generated code runs, cannot call the file/terminal APIs or open the shell
+WebSocket, even in token mode.
 
 Project files are confined to their project directory by real path, so a
 symlink inside a project cannot make the file APIs read or write outside it.
